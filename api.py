@@ -122,21 +122,44 @@ def audio_to_bytes(audio_data: np.ndarray, sample_rate: int) -> bytes:
     return buffer.read()
 
 
+def create_audio_response(audio_bytes: bytes, filename: str = "output.wav") -> Response:
+    """创建音频响应，支持 Swagger UI 播放和下载"""
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": f"inline; filename={filename}",
+            "Content-Length": str(len(audio_bytes)),
+        }
+    )
+
+
 def generate_audio_stream(text: str, spk_id: str = None, prompt_text: str = None, 
                           prompt_wav: str = None, speed: float = 1.0, seed: int = 0):
     """生成音频的核心函数"""
     set_all_random_seed(seed)
     
+    # CosyVoice3 需要 <|endofprompt|> 标记
+    if '<|endofprompt|>' not in text:
+        tts_text = f'<|endofprompt|>{text}'
+    else:
+        tts_text = text
+    
     if spk_id and spk_id in cosyvoice.list_available_spks():
         # 使用已保存的音色
         for result in cosyvoice.inference_zero_shot(
-            text, '', '', zero_shot_spk_id=spk_id, stream=False, speed=speed
+            tts_text, '', '', zero_shot_spk_id=spk_id, stream=False, speed=speed
         ):
             yield result['tts_speech'].numpy().flatten()
     elif prompt_wav:
         # 使用参考音频
+        # prompt_text 也需要标记
+        if prompt_text and '<|endofprompt|>' not in prompt_text:
+            prompt_text_with_tag = f'<|endofprompt|>{prompt_text}'
+        else:
+            prompt_text_with_tag = prompt_text or ''
         for result in cosyvoice.inference_zero_shot(
-            text, prompt_text, prompt_wav, stream=False, speed=speed
+            tts_text, prompt_text_with_tag, prompt_wav, stream=False, speed=speed
         ):
             yield result['tts_speech'].numpy().flatten()
     else:
@@ -244,7 +267,7 @@ async def register_speaker(request: RegisterSpeakerRequest):
         raise HTTPException(status_code=500, detail=f"音色注册失败: {str(e)}")
 
 
-@app.post("/synthesize")
+@app.post("/synthesize", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
 async def synthesize(
     prompt_audio: UploadFile = File(...),
     text: str = Form(...),
@@ -260,6 +283,8 @@ async def synthesize(
     - prompt_text: 参考音频对应的文本
     - speed: 语速 (0.5-2.0)
     - seed: 随机种子
+    
+    返回: audio/wav 格式的音频文件
     """
     # 保存上传的临时音频
     temp_audio_path = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.wav")
@@ -295,7 +320,7 @@ async def synthesize(
         audio_data = np.concatenate(audio_segments)
         audio_bytes = audio_to_bytes(audio_data, cosyvoice.sample_rate)
         
-        return Response(content=audio_bytes, media_type="audio/wav")
+        return create_audio_response(audio_bytes)
         
     except HTTPException:
         raise
@@ -308,7 +333,7 @@ async def synthesize(
             os.unlink(temp_audio_path)
 
 
-@app.post("/synthesize_by_spk")
+@app.post("/synthesize_by_spk", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
 async def synthesize_by_spk(request: SynthesizeBySpkRequest):
     """
     使用已保存的音色合成语音
@@ -317,6 +342,8 @@ async def synthesize_by_spk(request: SynthesizeBySpkRequest):
     - spk_id: 音色名称
     - speed: 语速 (0.5-2.0)
     - seed: 随机种子
+    
+    返回: audio/wav 格式的音频文件
     """
     if request.spk_id not in cosyvoice.list_available_spks():
         raise HTTPException(
@@ -340,7 +367,7 @@ async def synthesize_by_spk(request: SynthesizeBySpkRequest):
         audio_data = np.concatenate(audio_segments)
         audio_bytes = audio_to_bytes(audio_data, cosyvoice.sample_rate)
         
-        return Response(content=audio_bytes, media_type="audio/wav")
+        return create_audio_response(audio_bytes)
         
     except HTTPException:
         raise
@@ -350,7 +377,7 @@ async def synthesize_by_spk(request: SynthesizeBySpkRequest):
         raise HTTPException(status_code=500, detail=f"合成失败: {str(e)}")
 
 
-@app.post("/synthesize_by_filename")
+@app.post("/synthesize_by_filename", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
 async def synthesize_by_filename(request: SynthesizeByFilenameRequest):
     """
     使用已上传的音频文件合成语音
@@ -360,6 +387,8 @@ async def synthesize_by_filename(request: SynthesizeByFilenameRequest):
     - prompt_text: 参考音频对应的文本
     - speed: 语速 (0.5-2.0)
     - seed: 随机种子
+    
+    返回: audio/wav 格式的音频文件
     """
     prompt_audio_path = os.path.join("prompts", request.filename)
     
@@ -383,7 +412,7 @@ async def synthesize_by_filename(request: SynthesizeByFilenameRequest):
         audio_data = np.concatenate(audio_segments)
         audio_bytes = audio_to_bytes(audio_data, cosyvoice.sample_rate)
         
-        return Response(content=audio_bytes, media_type="audio/wav")
+        return create_audio_response(audio_bytes)
         
     except HTTPException:
         raise
