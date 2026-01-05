@@ -1,0 +1,14 @@
+@echo off
+cd /d "%~dp0"
+
+SET PYTHON_PATH=%cd%\Python310
+SET PYTHONHOME=
+SET PYTHONPATH=
+SET PYTHON_EXECUTABLE=%PYTHON_PATH%\python.exe
+SET PATH=%PYTHON_PATH%;%PYTHON_PATH%\Scripts;%PATH%
+
+
+
+"%PYTHON_EXECUTABLE%" webui.py
+
+pause
