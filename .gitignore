@@ -52,3 +52,4 @@ pretrained_models/*
 *.tar
 /pretrained_models
 /python310
+/third_party
